@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>動画→音声 変換</title>
+<style>
+:root {
+  --bg: #f4f7fb;
+  --card: #ffffff;
+  --text: #1c2733;
+  --muted: #5f6f80;
+  --line: #d6dee8;
+  --accent: #1f6fd1;
+  --accent-soft: #e6f0fc;
+  --ok: #17803d;
+  --ng: #c0392b;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12171d;
+    --card: #1b232c;
+    --text: #e6edf3;
+    --muted: #9aa8b6;
+    --line: #2e3a47;
+    --accent: #5aa2f0;
+    --accent-soft: #1d2f45;
+    --ok: #4cc27a;
+    --ng: #f07b6e;
+  }
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  line-height: 1.6;
+}
+main { max-width: 640px; margin: 0 auto; padding: 32px 16px 48px; }
+h1 { font-size: 1.5rem; margin: 0 0 4px; }
+.lead { color: var(--muted); margin: 0 0 24px; font-size: .95rem; }
+.drop {
+  display: block;
+  border: 2px dashed var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  padding: 40px 16px;
+  text-align: center;
+  cursor: pointer;
+  transition: border-color .15s, background .15s;
+}
+.drop.over { border-color: var(--accent); background: var(--accent-soft); }
+.drop strong { display: block; font-size: 1.1rem; margin-bottom: 6px; }
+.drop span { color: var(--muted); font-size: .9rem; }
+.pick {
+  display: inline-block;
+  margin-top: 16px;
+  padding: 10px 20px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+input[type=file] { display: none; }
+#list { list-style: none; padding: 0; margin: 24px 0 0; display: grid; gap: 12px; }
+.item {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+.name { font-weight: 600; word-break: break-all; }
+.status { font-size: .9rem; color: var(--muted); margin-top: 2px; }
+.status.ok { color: var(--ok); }
+.status.ng { color: var(--ng); }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.btn {
+  appearance: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 10px 16px;
+  font: inherit;
+  font-weight: 600;
+  background: var(--accent);
+  color: #fff;
+  cursor: pointer;
+  text-decoration: none;
+}
+.btn.sub { background: var(--accent-soft); color: var(--accent); }
+.howto {
+  margin-top: 32px;
+  font-size: .9rem;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.howto h2 { font-size: 1rem; color: var(--text); margin: 0 0 8px; }
+.howto ol { padding-left: 1.2em; margin: 0 0 12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>動画→音声 変換</h1>
+  <p class="lead">セミナー録画（mp4・mov）から音声だけを取り出して m4a で保存します。動画はこの端末の中だけで処理され、どこにも送信されません。</p>
+
+  <label class="drop" id="drop">
+    <strong>ここに動画をドラッグ</strong>
+    <span>複数まとめてもOK</span><br>
+    <span class="pick">ファイルを選ぶ</span>
+    <input type="file" id="file" accept="video/mp4,video/quicktime,.mp4,.mov,.m4v" multiple>
+  </label>
+
+  <ul id="list"></ul>
+
+  <section class="howto">
+    <h2>保存のしかた</h2>
+    <ol>
+      <li><b>iPhone</b>：「iPhoneに保存」→「"ファイル"に保存」→ iCloud Drive の「音声学習」を選ぶ</li>
+      <li><b>Mac</b>：「ダウンロード」で保存 → ダウンロードフォルダの m4a を iCloud Drive の「音声学習」へ移す</li>
+    </ol>
+    <p>音声は作り直さずにそのまま取り出すので、音質は元の動画と同じです。</p>
+  </section>
+</main>
+
+<script>
+const AudioExtractor = (() => {
+  const enc = new TextEncoder();
+  const fourcc = (u8, o) => String.fromCharCode(u8[o], u8[o + 1], u8[o + 2], u8[o + 3]);
+
+  async function readBytes(blob, start, len) {
+    return new Uint8Array(await blob.slice(start, start + len).arrayBuffer());
+  }
+
+  async function findTopBox(file, type) {
+    let off = 0;
+    while (off + 8 <= file.size) {
+      const h = await readBytes(file, off, 16);
+      const dv = new DataView(h.buffer);
+      let size = dv.getUint32(0);
+      let hdr = 8;
+      if (size === 1) { size = Number(dv.getBigUint64(8)); hdr = 16; }
+      else if (size === 0) size = file.size - off;
+      if (size < hdr) throw new Error("ファイルが壊れているか、対応していない形式です");
+      if (fourcc(h, 4) === type) return { start: off, size, hdr };
+      off += size;
+    }
+    return null;
+  }
+
+  function children(u8, from, to) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const out = [];
+    let off = from;
+    while (off + 8 <= to) {
+      let size = dv.getUint32(off);
+      let hdr = 8;
+      if (size === 1) { size = Number(dv.getBigUint64(off + 8)); hdr = 16; }
+      else if (size === 0) size = to - off;
+      if (size < hdr || off + size > to) break;
+      out.push({ type: fourcc(u8, off + 4), start: off, body: off + hdr, end: off + size });
+      off += size;
+    }
+    return out;
+  }
+
+  const child = (u8, box, type) => children(u8, box.body, box.end).find(b => b.type === type);
+
+  function parseTrack(u8, trak) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const mdia = child(u8, trak, "mdia");
+    const hdlr = mdia && child(u8, mdia, "hdlr");
+    if (!hdlr || fourcc(u8, hdlr.body + 8) !== "soun") return null;
+    const mdhd = child(u8, mdia, "mdhd");
+    const timescale = u8[mdhd.body] === 1 ? dv.getUint32(mdhd.body + 20) : dv.getUint32(mdhd.body + 12);
+    const minf = child(u8, mdia, "minf");
+    const stbl = minf && child(u8, minf, "stbl");
+    if (!stbl) throw new Error("音声の情報を読み取れませんでした");
+    const get = t => child(u8, stbl, t);
+    const stsd = get("stsd"), stts = get("stts"), stsc = get("stsc");
+    const stsz = get("stsz") || get("stz2");
+    const stco = get("stco"), co64 = get("co64");
+    if (!stsd || !stts || !stsc || !stsz || !(stco || co64)) throw new Error("音声の情報を読み取れませんでした");
+    if (stsz.type !== "stsz") throw new Error("この音声の格納形式には対応していません");
+
+    const codec = fourcc(u8, stsd.body + 12);
+    if (codec !== "mp4a") throw new Error(`この音声形式（${codec.trim()}）には対応していません`);
+
+    const fixedSize = dv.getUint32(stsz.body + 4);
+    const sampleCount = dv.getUint32(stsz.body + 8);
+    if (sampleCount === 0) throw new Error("この録画の保存形式（分割形式）には対応していません");
+    const sizeOf = i => fixedSize || dv.getUint32(stsz.body + 12 + i * 4);
+
+    let duration = 0;
+    const sttsCount = dv.getUint32(stts.body + 4);
+    for (let i = 0; i < sttsCount; i++) {
+      const p = stts.body + 8 + i * 8;
+      duration += dv.getUint32(p) * dv.getUint32(p + 4);
+    }
+
+    const offsets = [];
+    if (stco) {
+      const n = dv.getUint32(stco.body + 4);
+      for (let i = 0; i < n; i++) offsets.push(dv.getUint32(stco.body + 8 + i * 4));
+    } else {
+      const n = dv.getUint32(co64.body + 4);
+      for (let i = 0; i < n; i++) offsets.push(Number(dv.getBigUint64(co64.body + 8 + i * 8)));
+    }
+
+    const stscCount = dv.getUint32(stsc.body + 4);
+    const perChunk = new Array(offsets.length).fill(0);
+    for (let i = 0; i < stscCount; i++) {
+      const p = stsc.body + 8 + i * 12;
+      const first = dv.getUint32(p) - 1;
+      const last = i + 1 < stscCount ? dv.getUint32(p + 12) - 1 : offsets.length;
+      const spc = dv.getUint32(p + 4);
+      for (let c = first; c < last && c < offsets.length; c++) perChunk[c] = spc;
+    }
+
+    let s = 0;
+    const chunks = offsets.map((offset, c) => {
+      let size = 0;
+      for (let k = 0; k < perChunk[c]; k++) size += sizeOf(s++);
+      return { offset, size };
+    });
+    if (s !== sampleCount) throw new Error("音声の情報が食い違っています");
+
+    const raw = b => u8.slice(b.start, b.end);
+    return { timescale, duration, chunks, stsd: isoStsd(u8, stsd), stts: raw(stts), stsc: raw(stsc), stsz: raw(stsz) };
+  }
+
+  // QuickTime(mov)の音声記述 v1/v2 は m4a として読めないため、ISO形式の mp4a に組み直す
+  function isoStsd(u8, stsd) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    const e = stsd.body + 8;
+    const version = dv.getUint16(e + 16);
+    if (version === 0) return u8.slice(stsd.start, stsd.end);
+
+    const entryEnd = e + dv.getUint32(e);
+    let esds = -1;
+    for (let i = e + 36; i + 4 <= entryEnd; i++) {
+      if (fourcc(u8, i) === "esds") { esds = i - 4; break; }
+    }
+    if (esds < 0) throw new Error("音声の設定情報が見つかりませんでした");
+    const esdsBox = u8.slice(esds, esds + dv.getUint32(esds));
+
+    const channels = version === 2 ? dv.getUint32(e + 48) : dv.getUint16(e + 24);
+    const rate = version === 2 ? Math.round(dv.getFloat64(e + 40)) : dv.getUint16(e + 32);
+    const entry = box("mp4a", zeros(6), u16(1), zeros(8), u16(channels, 16, 0, 0), u32((Math.min(rate, 65535) * 65536) >>> 0), esdsBox);
+    return fullbox("stsd", 0, 0, u32(1), entry);
+  }
+
+  function concat(parts) {
+    const len = parts.reduce((n, p) => n + p.length, 0);
+    const out = new Uint8Array(len);
+    let o = 0;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  }
+  function u32(...vals) {
+    const b = new Uint8Array(vals.length * 4);
+    const dv = new DataView(b.buffer);
+    vals.forEach((v, i) => dv.setUint32(i * 4, v));
+    return b;
+  }
+  const u16 = (...vals) => {
+    const b = new Uint8Array(vals.length * 2);
+    const dv = new DataView(b.buffer);
+    vals.forEach((v, i) => dv.setUint16(i * 2, v));
+    return b;
+  };
+  const zeros = n => new Uint8Array(n);
+  function box(type, ...parts) {
+    const body = concat(parts);
+    return concat([u32(body.length + 8), enc.encode(type), body]);
+  }
+  const fullbox = (type, version, flags, ...parts) => box(type, u32((version << 24) | flags), ...parts);
+  const MATRIX = u32(0x00010000, 0, 0, 0, 0x00010000, 0, 0, 0, 0x40000000);
+
+  function buildMoov(t, chunkOffsets) {
+    const mvhd = fullbox("mvhd", 0, 0, u32(0, 0, t.timescale, t.duration, 0x00010000), u16(0x0100), zeros(10), MATRIX, zeros(24), u32(2));
+    const tkhd = fullbox("tkhd", 0, 3, u32(0, 0, 1, 0, t.duration), zeros(8), u16(0, 0, 0x0100, 0), MATRIX, u32(0, 0));
+    const mdhd = fullbox("mdhd", 0, 0, u32(0, 0, t.timescale, t.duration), u16(0x55c4, 0));
+    const hdlr = fullbox("hdlr", 0, 0, u32(0), enc.encode("soun"), zeros(12), enc.encode("SoundHandler\0"));
+    const smhd = fullbox("smhd", 0, 0, u16(0, 0));
+    const dinf = box("dinf", fullbox("dref", 0, 0, u32(1), fullbox("url ", 0, 1)));
+    const stco = fullbox("stco", 0, 0, u32(chunkOffsets.length, ...chunkOffsets));
+    const stbl = box("stbl", t.stsd, t.stts, t.stsc, t.stsz, stco);
+    const trak = box("trak", tkhd, box("mdia", mdhd, hdlr, box("minf", smhd, dinf, stbl)));
+    return box("moov", mvhd, trak);
+  }
+
+  async function extract(file) {
+    const moovInfo = await findTopBox(file, "moov");
+    if (!moovInfo) throw new Error("mp4・mov の動画ではないようです");
+    const u8 = await readBytes(file, moovInfo.start, moovInfo.size);
+    const moov = { start: 0, body: moovInfo.hdr, end: u8.length };
+
+    let track = null;
+    for (const trak of children(u8, moov.body, moov.end).filter(b => b.type === "trak")) {
+      track = parseTrack(u8, trak);
+      if (track) break;
+    }
+    if (!track) throw new Error("この動画には音声が入っていません");
+    if (track.duration >= 2 ** 32) throw new Error("録画が長すぎて変換できません");
+
+    const dataSize = track.chunks.reduce((n, c) => n + c.size, 0);
+    if (dataSize + 8 >= 2 ** 32) throw new Error("音声が大きすぎて変換できません");
+
+    const ftyp = box("ftyp", enc.encode("M4A "), u32(0), enc.encode("M4A mp42isom"));
+    const moovSize = buildMoov(track, track.chunks.map(() => 0)).length;
+    let pos = ftyp.length + moovSize + 8;
+    const newOffsets = track.chunks.map(c => { const p = pos; pos += c.size; return p; });
+    const newMoov = buildMoov(track, newOffsets);
+
+    const slices = [];
+    let runStart = -1, runEnd = -1;
+    for (const c of track.chunks) {
+      if (c.offset === runEnd) { runEnd += c.size; continue; }
+      if (runStart >= 0) slices.push(file.slice(runStart, runEnd));
+      runStart = c.offset; runEnd = c.offset + c.size;
+    }
+    if (runStart >= 0) slices.push(file.slice(runStart, runEnd));
+
+    const blob = new Blob([ftyp, newMoov, u32(dataSize + 8), enc.encode("mdat"), ...slices], { type: "audio/mp4" });
+    return { blob, seconds: track.duration / track.timescale };
+  }
+
+  return { extract };
+})();
+</script>
+
+<script>
+(() => {
+  const drop = document.getElementById("drop");
+  const input = document.getElementById("file");
+  const list = document.getElementById("list");
+
+  const probe = typeof File === "function" ? [new File([""], "a.m4a", { type: "audio/mp4" })] : [];
+  const canShareFiles = !!(navigator.canShare && navigator.canShare({ files: probe }));
+  const isTouch = matchMedia("(pointer: coarse)").matches;
+  const useShare = canShareFiles && isTouch;
+
+  const fmtTime = s => {
+    s = Math.round(s);
+    const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+    return h ? `${h}時間${m}分` : `${m}分${s % 60}秒`;
+  };
+  const fmtSize = b => b >= 1e9 ? `${(b / 1e9).toFixed(2)}GB` : `${(b / 1e6).toFixed(1)}MB`;
+
+  function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text) e.textContent = text;
+    return e;
+  }
+
+  async function handle(file) {
+    const li = el("li", "item");
+    const status = el("div", "status", "変換中…");
+    li.append(el("div", "name", file.name), status);
+    list.prepend(li);
+
+    try {
+      const { blob, seconds } = await AudioExtractor.extract(file);
+      const outName = file.name.replace(/\.[^.]+$/, "") + ".m4a";
+      const out = new File([blob], outName, { type: "audio/mp4" });
+      status.textContent = `完了：${outName}（${fmtTime(seconds)}・${fmtSize(out.size)}）`;
+      status.classList.add("ok");
+
+      const actions = el("div", "actions");
+      if (useShare) {
+        const share = el("button", "btn", "iPhoneに保存");
+        share.addEventListener("click", async () => {
+          try { await navigator.share({ files: [out] }); }
+          catch (e) { if (e.name !== "AbortError") alert("保存できませんでした：" + e.message); }
+        });
+        actions.append(share);
+      }
+      const a = el("a", useShare ? "btn sub" : "btn", "ダウンロード");
+      a.href = URL.createObjectURL(out);
+      a.download = outName;
+      actions.append(a);
+      li.append(actions);
+    } catch (e) {
+      status.textContent = "変換できませんでした：" + e.message;
+      status.classList.add("ng");
+    }
+  }
+
+  async function handleAll(files) {
+    for (const f of files) await handle(f);
+  }
+
+  input.addEventListener("change", () => { handleAll([...input.files]); input.value = ""; });
+  ["dragenter", "dragover"].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach(t => drop.addEventListener(t, () => drop.classList.remove("over")));
+  drop.addEventListener("drop", e => { e.preventDefault(); handleAll([...e.dataTransfer.files]); });
+  window.addEventListener("dragover", e => e.preventDefault());
+  window.addEventListener("drop", e => e.preventDefault());
+})();
+</script>
+</body>
+</html>
