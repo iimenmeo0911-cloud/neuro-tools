@@ -13,6 +13,7 @@
   --accent:#1f6f78; --accent-soft:#d9ecec; --ok:#2e7d4f; --ok-soft:#dcefe2;
   --ng:#b4442f; --ng-soft:#f6e0da; --chip:#ebe6db;
   --h0:#e6e1d6; --h1:#c6e48b; --h2:#7bc96f; --h3:#3f9a4f; --h4:#216e39;
+  --s1:#2a78d6; --s2:#eb6834; --s3:#1baf7a; --s4:#eda100; --s5:#e87ba4; --s6:#008300;
 }
 @media (prefers-color-scheme: dark){
   :root{
@@ -20,6 +21,7 @@
     --accent:#5fb3ba; --accent-soft:#213a3c; --ok:#6cc08c; --ok-soft:#1f3527;
     --ng:#e5846f; --ng-soft:#3d2520; --chip:#283133;
     --h0:#283133; --h1:#2f5a35; --h2:#3f8a45; --h3:#6cbf5a; --h4:#b5e86a;
+    --s1:#3987e5; --s2:#d95926; --s3:#199e70; --s4:#c98500; --s5:#d55181; --s6:#0ca30c;
   }
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
@@ -110,6 +112,33 @@ h2{font-size:.8rem;color:var(--sub);font-weight:600;margin:22px 0 8px;letter-spa
 .h0{background:var(--h0)} .h1{background:var(--h1)} .h2{background:var(--h2)} .h3{background:var(--h3)} .h4{background:var(--h4)}
 .hx{background:transparent}
 .hg i.today{outline:2px solid var(--accent);outline-offset:-1px}
+.mix{margin-top:14px;padding:16px 14px;position:relative}
+.mixhead{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+.seg{display:flex;background:var(--chip);border-radius:10px;padding:3px}
+.seg button{border:0;background:transparent;color:var(--sub);font:inherit;font-size:.8rem;padding:5px 12px;border-radius:8px;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--card);color:var(--ink);font-weight:700}
+.mixbody{display:flex;align-items:center;gap:16px}
+.donut{position:relative;width:132px;flex:none}
+.donut svg{display:block;width:100%}
+.slice{stroke:var(--card);stroke-width:2;cursor:pointer}
+.dc{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none}
+.dc b{font-size:1.3rem;line-height:1}
+.dc small{font-size:.7rem;color:var(--sub)}
+.mlegend{list-style:none;margin:0;padding:0;flex:1;min-width:0;font-size:.82rem}
+.mlegend li{display:flex;align-items:center;gap:7px;padding:3px 0}
+.mlegend i{width:10px;height:10px;border-radius:3px;flex:none}
+.mlegend .nm{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mlegend .pc{color:var(--sub);font-variant-numeric:tabular-nums}
+.mixmsg{font-size:.8rem;font-weight:700;color:var(--ink);margin:12px 0 4px;line-height:1.5}
+.catlist{margin-top:10px}
+.clhead{display:flex;justify-content:space-between;font-size:.7rem;color:var(--sub);margin-bottom:4px}
+.cb{display:grid;grid-template-columns:7.4em 1fr 6.4em;align-items:center;gap:8px;font-size:.78rem;padding:3px 0}
+.cn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.track{height:8px;background:var(--h0);border-radius:4px;overflow:hidden}
+.track i{display:block;height:100%;background:var(--accent);border-radius:0 4px 4px 0}
+.cv{text-align:right;color:var(--sub);font-variant-numeric:tabular-nums}
+.cb.zero .cn,.cb.zero .cv{color:var(--ng)}
+.tip{position:absolute;transform:translateX(-50%);background:var(--ink);color:var(--card);font-size:.75rem;padding:5px 9px;border-radius:8px;white-space:nowrap;pointer-events:none;z-index:2}
 </style>
 </head>
 <body>
@@ -134,6 +163,25 @@ h2{font-size:.8rem;color:var(--sub);font-weight:600;margin:22px 0 8px;letter-spa
       </div>
     </div>
     <div class="legend">少ない <i class="h0"></i><i class="h1"></i><i class="h2"></i><i class="h3"></i><i class="h4"></i> 多い</div>
+  </div>
+
+  <div class="card mix">
+    <div class="mixhead">
+      <b>取り組みの内訳</b>
+      <div class="seg" id="mixTabs">
+        <button data-k="group" aria-pressed="true">分類</button><button data-k="mode" aria-pressed="false">形式</button>
+      </div>
+    </div>
+    <div class="mixbody">
+      <div class="donut"><svg id="donut" viewBox="0 0 120 120" role="img"></svg><div class="dc"><b id="mixTotal">0</b><small>問</small></div></div>
+      <ul class="mlegend" id="mlegend"></ul>
+    </div>
+    <p class="mixmsg" id="mixMsg"></p>
+    <div class="catlist">
+      <div class="clhead"><span>分類ごと</span><span>問題数・正答率</span></div>
+      <div id="catBars"></div>
+    </div>
+    <div class="tip hidden" id="tip"></div>
   </div>
 
   <h2>出題の形式</h2>
@@ -251,8 +299,94 @@ function renderHeat() {
 }
 window.addEventListener("resize", () => { if (!$("home").classList.contains("hidden")) renderHeat(); });
 
+const GROUPS = [
+  ["声かけ", c => c === "声かけ"],
+  ["会話・日常", c => c === "専門会話" || c === "日常"],
+  ["研修", c => c.startsWith("研修")],
+  ["からだの名前", c => ["筋肉", "神経", "関節", "骨"].includes(c)],
+  ["動き・姿勢", c => c === "関節の動き" || c === "動作・姿勢"],
+  ["その他", () => true]
+];
+const MODE_NAMES = { choice: "日本語 → 英語", nuance: "ニュアンス", listen: "聞き取り", order: "並べ替え" };
+let mixKind = "group";
+
+function mixRows() {
+  const st = (store.stats && store.stats[mixKind === "mode" ? "mode" : "cat"]) || {};
+  if (mixKind === "mode") return Object.keys(MODE_NAMES).map(k => ({ name: MODE_NAMES[k], n: (st[k] || {}).n || 0, ok: (st[k] || {}).ok || 0 }));
+  const rows = GROUPS.map(([name]) => ({ name, n: 0, ok: 0 }));
+  for (const c of Object.keys(st)) {
+    const i = GROUPS.findIndex(([, f]) => f(c));
+    rows[i].n += st[c].n; rows[i].ok += st[c].ok;
+  }
+  return rows.filter(r => r.name !== "その他" || r.n);
+}
+
+function arc(a0, a1) {
+  const R = 52, r = 34, cx = 60, cy = 60;
+  const p = (a, rad) => [cx + rad * Math.sin(a), cy - rad * Math.cos(a)];
+  const big = a1 - a0 > Math.PI ? 1 : 0;
+  const [x0, y0] = p(a0, R), [x1, y1] = p(a1, R), [x2, y2] = p(a1, r), [x3, y3] = p(a0, r);
+  return `M${x0} ${y0}A${R} ${R} 0 ${big} 1 ${x1} ${y1}L${x2} ${y2}A${r} ${r} 0 ${big} 0 ${x3} ${y3}Z`;
+}
+
+function showTip(e, text) {
+  const t = $("tip"), box = t.parentElement.getBoundingClientRect();
+  t.textContent = text; t.classList.remove("hidden");
+  const h = t.offsetWidth / 2 + 6;
+  const x = Math.min(Math.max(e.clientX - box.left, h), box.width - h);
+  t.style.left = x + "px"; t.style.top = (e.clientY - box.top - 44) + "px";
+}
+
+function renderMix() {
+  document.querySelectorAll("#mixTabs button").forEach(b => b.setAttribute("aria-pressed", b.dataset.k === mixKind));
+  const rows = mixRows();
+  const total = rows.reduce((s, r) => s + r.n, 0);
+  $("mixTotal").textContent = total;
+  const svg = $("donut");
+  let html = '<circle cx="60" cy="60" r="43" fill="none" stroke="var(--h0)" stroke-width="18"/>';
+  let a = 0;
+  rows.forEach((r, i) => {
+    if (!r.n) return;
+    const span = r.n / total * Math.PI * 2;
+    const d = span >= Math.PI * 2 - 1e-6 ? arc(0, Math.PI * 2 - 1e-4) : arc(a, a + span);
+    html += `<path class="slice" d="${d}" fill="var(--s${i + 1})" data-i="${i}"/>`;
+    a += span;
+  });
+  svg.innerHTML = html;
+  svg.setAttribute("aria-label", rows.map(r => r.name + " " + r.n + "問").join("、"));
+  const pct = r => total ? Math.round(r.n / total * 100) : 0;
+  const acc = r => r.n ? Math.round(r.ok / r.n * 100) + "%" : "—";
+  $("mlegend").innerHTML = rows.map((r, i) =>
+    `<li data-i="${i}"><i style="background:var(--s${i + 1})"></i><span class="nm">${esc(r.name)}</span><span class="pc">${pct(r)}%</span></li>`).join("");
+  svg.querySelectorAll(".slice").forEach(s => {
+    const r = rows[+s.dataset.i];
+    const tip = e => showTip(e, `${r.name}　${r.n}問（${pct(r)}%）・正答率 ${acc(r)}`);
+    s.addEventListener("pointermove", tip); s.addEventListener("pointerdown", tip);
+    s.addEventListener("pointerleave", () => $("tip").classList.add("hidden"));
+  });
+
+  const st = (store.stats && store.stats.cat) || {};
+  const catRows = cats.map(c => ({ name: c, n: (st[c] || {}).n || 0, ok: (st[c] || {}).ok || 0 }));
+  const max = Math.max(1, ...catRows.map(r => r.n));
+  catRows.sort((x, y) => y.n - x.n);
+  $("catBars").innerHTML = catRows.map(r =>
+    `<div class="cb${r.n ? "" : " zero"}"><span class="cn">${esc(r.name)}</span><span class="track"><i style="width:${r.n / max * 100}%"></i></span>` +
+    `<span class="cv">${r.n ? r.n + "問・" + acc(r) : "未着手"}</span></div>`).join("");
+  if (!total) { $("mixMsg").textContent = "問題を解くと、ここに内訳が出ます"; return; }
+  const zero = catRows.filter(r => !r.n).map(r => r.name);
+  const low = catRows.filter(r => r.n).slice(-1)[0];
+  const weak = catRows.filter(r => r.n >= 5).sort((x, y) => x.ok / x.n - y.ok / y.n)[0];
+  const msg = [];
+  if (zero.length) msg.push("まだ解いていない分類：" + zero.slice(0, 3).join("・") + (zero.length > 3 ? " ほか" + (zero.length - 3) + "つ" : ""));
+  else if (low) msg.push("いちばん少ない分類：" + low.name);
+  if (weak && weak.ok / weak.n < 0.8) msg.push("正答率が低め：" + weak.name + "（" + acc(weak) + "）");
+  $("mixMsg").innerHTML = msg.map(esc).join("<br>");
+}
+document.querySelectorAll("#mixTabs button").forEach(b => b.onclick = () => { mixKind = b.dataset.k; renderMix(); });
+
 function renderHome() {
   renderHeat();
+  renderMix();
   const src = source();
   const shown = [...new Set(src.map(p => p.category))];
   $("total").textContent = src.length;
@@ -464,6 +598,11 @@ function finish(p, ok) {
   store.days = store.days || {};
   const k = dayKey(new Date());
   store.days[k] = (store.days[k] || 0) + 1;
+  store.stats = store.stats || { cat: {}, mode: {} };
+  for (const [kind, key] of [["cat", p.category], ["mode", curMode]]) {
+    const s = store.stats[kind][key] = store.stats[kind][key] || { n: 0, ok: 0 };
+    s.n++; if (ok) s.ok++;
+  }
   save(store);
   const fb = document.createElement("div");
   fb.className = "fb " + (ok ? "ok" : "ng");
